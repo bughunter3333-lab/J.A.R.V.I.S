@@ -2,7 +2,7 @@
 
     python training\\train_lora.py --dry-run                 check the data and lengths, no GPU needed
     python training\\train_lora.py --base unsloth/Qwen3-4B   train on an 8 GB card (RTX 3070)
-    python training\\train_lora.py --base unsloth/Qwen3-8B   train the 8B (needs ~12-16 GB: use Colab)
+    python training\\train_lora.py --base unsloth/Qwen3-8B   try the 8B on the laptop (may not fit 8 GB: see below)
 
 What it does:
 1. Loads the base model in 4-bit (QLoRA) and adds small trainable LoRA adapters.
@@ -12,6 +12,10 @@ What it does:
    tool results are masked out, so the model learns to answer, not to imitate input.
 4. Saves the adapter and a q4_k_m GGUF you can load into Ollama with
    training\\install_model.py.
+
+Before it loads anything it unloads JARVIS's models from Ollama: they sit in graphics memory
+for an hour (about 6.5 GB of an 8 GB card) and would leave training no room. If the card still
+runs out of memory, it stops with what to try next instead of a stack trace.
 
 Then measure it: python evals\\compare.py --models qwen3:8b jarvis-x
 Keep the fine-tune only if it beats the base model on BOTH tests.
@@ -53,7 +57,45 @@ def dry_run(base: str, max_seq: int) -> int:
     return 1 if too_long else 0
 
 
+def free_gpu() -> list[str]:
+    """Unload every model Ollama holds, so training has the graphics memory. Never fails."""
+    try:
+        sys.path.insert(0, str(HERE.parent))
+        import gamemode
+
+        freed = gamemode.unload_all()
+    except Exception:
+        return []
+    if freed:
+        print("Unloaded from Ollama to free graphics memory: " + ", ".join(freed))
+    return freed
+
+
+OUT_OF_MEMORY_HELP = """
+The graphics card ran out of memory ({base}, {max_seq} tokens per example).
+Try, in this order:
+  1. Close games, browsers and anything else using the GPU, then run it again.
+  2. python training\\train_lora.py --base unsloth/Qwen3-4B       (fits an 8 GB card)
+  3. Train the 8B on Google Colab's free GPU: training\\colab_train_8b.ipynb
+"""
+
+
+def is_out_of_memory(exc: BaseException) -> bool:
+    return "out of memory" in str(exc).lower() or type(exc).__name__ == "OutOfMemoryError"
+
+
 def train(args) -> int:
+    free_gpu()
+    try:
+        return _train(args)
+    except Exception as exc:
+        if not is_out_of_memory(exc):
+            raise
+        print(OUT_OF_MEMORY_HELP.format(base=args.base, max_seq=args.max_seq))
+        return 2
+
+
+def _train(args) -> int:
     import torch
     from datasets import Dataset
     from trl import SFTConfig, SFTTrainer
@@ -99,7 +141,7 @@ def train(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="unsloth/Qwen3-4B",
-                        help="unsloth/Qwen3-4B fits an 8 GB card; unsloth/Qwen3-8B needs ~12-16 GB (Colab)")
+                        help="unsloth/Qwen3-4B fits an 8 GB card; unsloth/Qwen3-8B may not (try it, else Colab)")
     parser.add_argument("--max-seq", type=int, default=3584, help="tokens per example (ours are ~3,000)")
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--lr", type=float, default=2e-4)

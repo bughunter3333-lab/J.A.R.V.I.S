@@ -149,3 +149,47 @@ def test_rating_api(tmp_path, monkeypatch):
     assert client.get("/feedback").json()[0]["correction"] == "Evening, sir."
     assert client.post("/feedback", json={"turn": 999, "rating": 1}).status_code == 404
     assert client.post("/feedback", json={"turn": tid, "rating": 5}).status_code == 422
+
+
+# ---- train_lora.py: room on the card, and a plain message when there isn't ------------------
+def test_training_frees_ollama_graphics_memory_first(monkeypatch):
+    import gamemode
+    from training import train_lora
+
+    monkeypatch.setattr(gamemode, "unload_all", lambda: ["qwen3:8b", "nomic-embed-text:latest"])
+    assert train_lora.free_gpu() == ["qwen3:8b", "nomic-embed-text:latest"]
+
+
+def test_freeing_memory_never_stops_training(monkeypatch):
+    import gamemode
+    from training import train_lora
+
+    def no_ollama():
+        raise ConnectionError("Ollama is not running")
+    monkeypatch.setattr(gamemode, "unload_all", no_ollama)
+    assert train_lora.free_gpu() == []
+
+
+def test_out_of_memory_gives_advice_not_a_stack_trace(monkeypatch, capsys):
+    import types
+    from training import train_lora
+
+    class OutOfMemoryError(RuntimeError):
+        pass
+    monkeypatch.setattr(train_lora, "free_gpu", lambda: [])
+    monkeypatch.setattr(train_lora, "_train", lambda args: (_ for _ in ()).throw(
+        OutOfMemoryError("CUDA out of memory. Tried to allocate 2.00 GiB")))
+    code = train_lora.train(types.SimpleNamespace(base="unsloth/Qwen3-8B", max_seq=3584))
+    out = capsys.readouterr().out
+    assert code == 2 and "ran out of memory" in out and "unsloth/Qwen3-4B" in out and "colab" in out.lower()
+
+
+def test_other_errors_still_surface(monkeypatch):
+    import types
+    import pytest
+    from training import train_lora
+
+    monkeypatch.setattr(train_lora, "free_gpu", lambda: [])
+    monkeypatch.setattr(train_lora, "_train", lambda args: (_ for _ in ()).throw(ValueError("bad data")))
+    with pytest.raises(ValueError):
+        train_lora.train(types.SimpleNamespace(base="x", max_seq=1))
