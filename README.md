@@ -162,7 +162,8 @@ python evals\compare.py --models qwen3:8b jarvis-x
 
 - The dataset is built in code from the real system prompt and the real tool descriptions, so the model learns tool choice, arguments and his voice together. It **never contains a test question** (the builder refuses), so the test scores stay honest. Risky actions are trained to ask first, and instructions hidden in web results are trained to be ignored.
 - Training only learns from Jarvis's own turns; sir's messages and tool results are masked.
-- **Qwen3-8B** is too tight for an 8 GB card with these ~3,000-token examples. Use `training\colab_train_8b.ipynb` on Google Colab's free T4 GPU, then `python training\install_model.py --gguf jarvis-x.gguf`.
+- **Qwen3-8B** (the model JARVIS runs on) may not fit an 8 GB card with these ~3,000-token examples. Try it: `python training\train_lora.py --base unsloth/Qwen3-8B` after updating Unsloth (`pip install -U unsloth`); newer versions move parts of the model to normal memory to save graphics memory. If the card runs out of memory, the script says so and what to try next: the 4B, or `training\colab_train_8b.ipynb` on Google Colab's free T4 GPU, then `python training\install_model.py --gguf jarvis-x.gguf`.
+- Training unloads JARVIS's models from Ollama first (they hold about 6.5 GB of graphics memory for an hour), so stop the JARVIS server or say "game mode" before you start, and close games and browsers.
 - `compare.py` runs both tests on both models and only recommends switching if the fine-tune is better on **both**. To switch, set `MODEL = "jarvis-x"` in `config.py`; `qwen3:8b` stays installed.
 
 ## Tests
