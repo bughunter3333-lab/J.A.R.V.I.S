@@ -96,11 +96,14 @@ def train(args) -> int:
 
 
 def _train(args) -> int:
+    # Unsloth first: it patches transformers, trl and peft as it loads, and warns that it may
+    # "run slower or encounter memory issues" when they were imported before it.
+    from unsloth import FastLanguageModel
+    from unsloth.chat_templates import train_on_responses_only
+
     import torch
     from datasets import Dataset
     from trl import SFTConfig, SFTTrainer
-    from unsloth import FastLanguageModel
-    from unsloth.chat_templates import train_on_responses_only
 
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=args.base, max_seq_length=args.max_seq, load_in_4bit=True, dtype=None)

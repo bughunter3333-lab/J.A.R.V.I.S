@@ -193,3 +193,13 @@ def test_other_errors_still_surface(monkeypatch):
     monkeypatch.setattr(train_lora, "_train", lambda args: (_ for _ in ()).throw(ValueError("bad data")))
     with pytest.raises(ValueError):
         train_lora.train(types.SimpleNamespace(base="x", max_seq=1))
+
+
+def test_unsloth_is_imported_before_trl_and_transformers():
+    # Unsloth warns it "may run slower or encounter memory issues" otherwise.
+    import inspect
+    from training import train_lora
+
+    src = inspect.getsource(train_lora._train)
+    first = src.index("from unsloth import")
+    assert all(first < src.index(name) for name in ("import torch", "from datasets", "from trl"))
