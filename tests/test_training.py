@@ -203,3 +203,23 @@ def test_unsloth_is_imported_before_trl_and_transformers():
     src = inspect.getsource(train_lora._train)
     first = src.index("from unsloth import")
     assert all(first < src.index(name) for name in ("import torch", "from datasets", "from trl"))
+
+
+def test_offload_asks_unsloth_to_keep_extra_layers_in_ram():
+    import types
+    from training import train_lora
+
+    args = types.SimpleNamespace(base="unsloth/Qwen3-8B", max_seq=3584, offload=True)
+    assert train_lora.load_options(args)["offload_layers"] == "auto"
+    args.offload = False
+    assert "offload_layers" not in train_lora.load_options(args)
+
+
+def test_model_too_big_to_load_counts_as_out_of_memory():
+    # Seen on the RTX 3070 laptop with the 8B and 6.95 GB free.
+    from training import train_lora
+
+    err = ValueError("Unsloth: unsloth/Qwen3-8B-unsloth-bnb-4bit does not fit in GPU memory "
+                     "(cuda:0 has 6.95 GB free), so transformers placed part of it on the CPU")
+    assert train_lora.is_out_of_memory(err)
+    assert "--offload" in train_lora.OUT_OF_MEMORY_HELP
