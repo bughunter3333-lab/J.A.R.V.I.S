@@ -3,6 +3,8 @@
     python training\\train_lora.py --dry-run                 check the data and lengths, no GPU needed
     python training\\train_lora.py --base unsloth/Qwen3-4B   train on an 8 GB card (RTX 3070)
     python training\\train_lora.py --base unsloth/Qwen3-8B   try the 8B on the laptop (may not fit 8 GB: see below)
+    python training\\train_lora.py --base unsloth/Qwen3-8B --offload
+                                                           the 8B on 8 GB: layers that don't fit wait in RAM
 
 What it does:
 1. Loads the base model in 4-bit (QLoRA) and adds small trainable LoRA adapters.
@@ -75,13 +77,18 @@ OUT_OF_MEMORY_HELP = """
 The graphics card ran out of memory ({base}, {max_seq} tokens per example).
 Try, in this order:
   1. Close games, browsers and anything else using the GPU, then run it again.
-  2. python training\\train_lora.py --base unsloth/Qwen3-4B       (fits an 8 GB card)
-  3. Train the 8B on Google Colab's free GPU: training\\colab_train_8b.ipynb
+  2. Add --offload: layers that don't fit wait in normal memory (RAM) and are streamed
+     to the card while training. Slower, and it needs free RAM.
+  3. python training\\train_lora.py --base unsloth/Qwen3-4B       (fits an 8 GB card)
+  4. Train the 8B on Google Colab's free GPU: training\\colab_train_8b.ipynb
 """
 
 
 def is_out_of_memory(exc: BaseException) -> bool:
-    return "out of memory" in str(exc).lower() or type(exc).__name__ == "OutOfMemoryError"
+    text = str(exc).lower()
+    # Unsloth says "does not fit in GPU memory" when the model can't even be loaded.
+    return ("out of memory" in text or "does not fit in gpu memory" in text
+            or type(exc).__name__ == "OutOfMemoryError")
 
 
 def train(args) -> int:
@@ -95,6 +102,15 @@ def train(args) -> int:
         return 2
 
 
+def load_options(args) -> dict:
+    options = dict(model_name=args.base, max_seq_length=args.max_seq, load_in_4bit=True, dtype=None)
+    if getattr(args, "offload", False):
+        # Unsloth's own advice when the 8B "does not fit in GPU memory" on an 8 GB card: keep the
+        # decoder layers the card can't hold in RAM and stream them in during training.
+        options["offload_layers"] = "auto"
+    return options
+
+
 def _train(args) -> int:
     # Unsloth first: it patches transformers, trl and peft as it loads, and warns that it may
     # "run slower or encounter memory issues" when they were imported before it.
@@ -105,8 +121,7 @@ def _train(args) -> int:
     from datasets import Dataset
     from trl import SFTConfig, SFTTrainer
 
-    model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=args.base, max_seq_length=args.max_seq, load_in_4bit=True, dtype=None)
+    model, tokenizer = FastLanguageModel.from_pretrained(**load_options(args))
     model = FastLanguageModel.get_peft_model(
         model, r=args.rank, lora_alpha=args.rank, lora_dropout=0, bias="none",
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
@@ -149,6 +164,8 @@ def main() -> int:
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--rank", type=int, default=16)
+    parser.add_argument("--offload", action="store_true",
+                        help="keep layers that don't fit the card in RAM (slower; for the 8B on 8 GB)")
     parser.add_argument("--dry-run", action="store_true", help="check data and lengths only, no GPU needed")
     args = parser.parse_args()
     if not (DATA / "train.jsonl").exists():
